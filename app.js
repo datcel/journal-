@@ -218,6 +218,8 @@ const HELP_TEXTS={
   missedtime:['Evolución','Cuántas operaciones dejas pasar cada semana, separadas por grupo de motivo. Lo ideal es que las psicológicas vayan bajando con el tiempo.'],
   psytab:['Tu mapa psicológico','Lo que dicen tus datos, no tus sensaciones. Cruza cómo llegas a la sesión (check-in) y cómo te sientes en cada trade con tus resultados en R y tus errores.'],
   frenos:['Frenos','Cuántos resultados seguidos en el mismo día activan el aviso. Al saltar, verás una franja arriba en toda la app y al abrir un trade nuevo.'],
+  gestiontab:['Cerrar o aguantar','Compara lo que sacaste al cerrar antes de tiempo con lo que habrías sacado aguantando (según lo que hizo el precio después), y lo que ganaste aguantando cuando tenías ganas de cerrar. Separado por motivo, te dice en qué situaciones te conviene cerrar y en cuáles aguantar.'],
+  turned:['Trades que se dieron la vuelta','Trades que llegaron a ir al menos 1R a tu favor y acabaron en pérdida o a cero sin que cerraras. Son el otro lado de la moneda: los casos en los que cerrar sí te habría compensado.'],
   // Sizing
   kelly:['Kelly','Termómetro de tu edge, no tu sizing. Valida si tienes ventaja real. Necesita 30+ trades para ser fiable.'],
   roiglobal:['ROI global','Tu negocio de props: total gastado en cuentas vs total cobrado en payouts. El ROI % te dice cuánto recuperas por cada $ invertido.'],
@@ -261,7 +263,7 @@ document.addEventListener('click',e=>{
 // Filtro global de fase: 'all' | 'eval' | 'funded'
 let PHASE_FILTER = 'all';
 let MONTH_FILTER = []; // meses elegidos 'AAAA-MM'; vacío = todos (compartido entre Disciplina y Rendimiento)
-const MONTH_TABS = ['discipline','performance'];
+const MONTH_TABS = ['discipline','performance','gestion'];
 
 // Resuelve la fase de un trade a partir de la cuenta asignada
 function tradePhase(t){
@@ -596,7 +598,7 @@ function render(){
   const v = $('#view');
   let T = tradesFiltered();
   // pestañas donde el filtro eval/funded tiene sentido
-  const metricTabs=['overview','discipline','performance'];
+  const metricTabs=['overview','discipline','performance','gestion'];
   const showFilter = metricTabs.includes(CURRENT_TAB);
   // filtro por mes (solo Disciplina y Rendimiento)
   const showMonth = MONTH_TABS.includes(CURRENT_TAB);
@@ -625,7 +627,8 @@ function render(){
     journal:renderJournal,
     sim:renderSim,
     missed:renderMissed,
-    psy:renderPsy
+    psy:renderPsy,
+    gestion:renderGestion
   })[CURRENT_TAB](v, T);
   if(CURRENT_TAB==='performance' && MD.length) v.insertAdjacentHTML('beforeend', minDayCard(MD));
   // prepend filter bar en pestañas de métricas
@@ -1169,61 +1172,7 @@ function renderPerformance(v, T){
         `;
       })()}
     </div>
-    <div class="card" style="margin-bottom:14px">
-      <h3>Análisis de cierres manuales ${helpIcon("manualclose")}</h3>
-      ${(()=>{
-        const manual=T.filter(t=>t.exitType==='manual');
-        if(manual.length<2) return `<p class="hint">Llevas ${manual.length} cierre(s) manual(es). Con 2 o más te muestro el análisis. Marca el flag correspondiente (miedo, FOMO...) si el cierre no siguió tu plan, y registra el MFE.</p>`;
-
-        // Todos los cierres manuales que no acabaron en stop (ganadores Y cerrados a 0R)
-        const manualWins=manual.filter(t=>(t.realizedR||0)>=0);
-        const withMfe=manualWins.filter(t=>!isNaN(t.mfe)&&t.mfe!=null);
-
-        // El FLAG manda: tú decides si el cierre fue limpio o un error.
-        // clean = seguiste tu plan (decisión buena, la respetamos)
-        // dirty = marcaste algún error (miedo, FOMO...) -> ahí sí analizamos el coste
-        let cleanCount=0, cleanReachedTP=0;   // limpios (info neutra)
-        let errCount=0, errCostR=0, errCost$=0, errReachedTP=0;  // con error marcado
-        withMfe.forEach(t=>{
-          const hasError=(t.flags||[]).some(f=>f!=='clean');
-          const reachedTP = t.mfe >= (t.plannedR||0);
-          const leftR = Math.max(0,(t.plannedR||0)-(t.realizedR||0));
-          if(hasError){
-            errCount++;
-            if(reachedTP){ errReachedTP++; errCostR+=leftR; errCost$+=leftR*(t.riskUSD||0); }
-          } else {
-            cleanCount++;
-            if(reachedTP) cleanReachedTP++;
-          }
-        });
-        return `
-        <div class="grid g-3" style="gap:10px">
-          <div class="calc-out" style="border-color:var(--green-dim)"><div class="label" style="font-size:10px;color:var(--green);font-weight:600">CIERRES LIMPIOS</div><div class="big pos">${cleanCount}</div><div class="hint" style="margin-top:4px">seguiste tu plan</div></div>
-          <div class="calc-out"><div class="label" style="font-size:10px;color:var(--ink-faint)">CON ERROR MARCADO</div><div class="big ${errCount?'neg':''}">${errCount}</div><div class="hint" style="margin-top:4px">miedo, FOMO...</div></div>
-          <div class="calc-out"><div class="label" style="font-size:10px;color:var(--ink-faint)">R PERDIDO (errores)</div><div class="big ${errCostR>0?'neg':''}">${errCostR>0?'-'+fmt(errCostR,1)+'R':'—'}</div><div class="hint" style="margin-top:4px">${errCostR>0?fmt$(errCost$):'ninguno'}</div></div>
-        </div>
-        ${!withMfe.length?`<div class="insight" style="margin-top:14px">Registra el <b>MFE</b> en tus cierres manuales para el análisis completo.</div>`:`
-          ${cleanCount?`<div class="insight" style="margin-top:14px"><b>${cleanCount} cierre(s) limpio(s).</b> Seguiste tu plan, así que fueron buenas decisiones — el resultado no cambia eso.${cleanReachedTP?` Como dato neutro: en ${cleanReachedTP} de ellos el precio siguió hasta tu TP. No es un error (decidiste bien), pero si ves un patrón, quizá tu plan de salida se pueda afinar.`:` En ninguno el precio siguió hasta tu TP: cerraste justo a tiempo.`}</div>`:''}
-          ${errCount?`<div class="insight ${errReachedTP?'bad':'warn'}" style="margin-top:10px"><b>${errCount} cierre(s) con error marcado.</b> ${errReachedTP?`En ${errReachedTP} el precio llegó a tu TP: te costaron ${fmt(errCostR,1)}R (${fmt$(errCost$)}) por no seguir el plan.`:`El precio no llegó al TP, pero tú marcaste que la decisión no fue limpia — trabájalo igual, el resultado fue suerte.`}</div>`:`<div class="insight" style="margin-top:10px">Ningún cierre manual marcado como error. Todos siguieron tu plan. 🎯</div>`}
-        `}
-        ${(()=>{
-          // Lista de los cierres manuales analizados: primero los que costaron dinero
-          const items=manualWins.map(t=>{
-            const err=(t.flags||[]).some(f=>f!=='clean');
-            const hasMfe=t.mfe!=null&&!isNaN(t.mfe);
-            const reached=hasMfe&&t.mfe>=(t.plannedR||0);
-            const left=Math.max(0,(t.plannedR||0)-(t.realizedR||0));
-            if(!hasMfe) return {t,tag:'sin MFE',tone:'neutral',o:4};
-            if(err&&reached) return {t,tag:`con error · llegó a TP · -${fmt(left,2)}R`,tone:'bad',o:0};
-            if(err) return {t,tag:'con error',tone:'warn',o:1};
-            if(reached) return {t,tag:'limpio · llegó a TP',tone:'neutral',o:2};
-            return {t,tag:'limpio',tone:'ok',o:3};
-          }).sort((a,b)=>a.o-b.o || (a.t.date<b.t.date?1:-1));
-          return tradeDrillList(items);
-        })()}
-        `;
-      })()}
-    </div>
+    <div class="insight" style="margin-bottom:14px">El análisis de <b>cierres manuales</b> y de <b>break-even</b> está ahora en la pestaña <b>Gestión</b>, junto con cuándo te conviene cerrar y cuándo aguantar.</div>
     <div class="card" style="margin-bottom:14px">
       <h3>MFE y MAE por sesión ${helpIcon("sessionmfe")}</h3>
       ${(()=>{
@@ -1284,10 +1233,6 @@ function renderPerformance(v, T){
         <div class="hint" style="margin-top:8px">Basado en ${withMae.length} trades con MAE (${wins.length} ganadores, ${losses.length} perdedores). ${withMae.length<20?'⚠ Pocos datos: no saques conclusiones firmes hasta tener 20-30 trades.':''}</div>
         `;
       })()}
-    </div>
-    <div class="card" style="margin-bottom:14px">
-      <h3>¿Te compensa mover el stop a BE? ${helpIcon("beanalysis")}</h3>
-      ${beCard(T)}
     </div>
     <div class="card" style="margin-bottom:14px">
       <h3>¿Llega el precio a tu objetivo final? ${helpIcon("dolreach")}</h3>
@@ -2783,7 +2728,7 @@ function tradeModal(t){
       <input type="number" id="f_pnl" value="${e.pnl??''}" placeholder="auto">
     </div>
     <div class="field"><label>${MISSED?'¿Cómo habría acabado?':'¿Cómo saliste?'}</label>
-      <select id="f_exitType" onchange="toggleBeFields()">
+      <select id="f_exitType" onchange="toggleBeFields();toggleMgmtFields()">
         <option value="target" ${(e.exitType||'target')==='target'?'selected':''}>TP completo (llegué a mi objetivo)</option>
         <option value="manual" ${e.exitType==='manual'?'selected':''}>Cierre manual (cerré antes del objetivo)</option>
         <option value="be_moved" ${e.exitType==='be_moved'?'selected':''}>Moví a BE y saltó (salí en ~0R)</option>
@@ -2810,6 +2755,20 @@ function tradeModal(t){
         ${Object.entries(BE_OUTCOMES).map(([k,l])=>`<option value="${k}" ${e.noBeOutcome===k?'selected':''}>${l}</option>`).join('')}
       </select>
       <div class="hint" style="margin-top:5px">Mira el gráfico después de que te sacara: ¿el precio tocó antes tu TP o tu stop original? Con esto el journal te dice si mover a BE te compensa.</div>
+    </div>
+    <div class="plan-box" id="f_mgmt" style="margin-bottom:14px">
+      <div class="plan-title">⚖️ ¿Te entraron ganas de cerrar antes de tiempo?</div>
+      ${mgmtUrgeChips(e.closeUrge||(e.exitType==='manual'?'closed':''))}
+      <div class="field" id="f_closeReasonsWrap" style="margin-top:12px"><label>¿Por qué? <span class="hint">puedes marcar varios</span></label>
+        <div id="f_closeReasons">${Object.entries(CLOSE_GROUPS).map(([g,o])=>`<div style="margin-bottom:6px"><div class="chips">${Object.entries(CLOSE_REASONS).filter(([,r])=>r.g===g).map(([k,r])=>`<button type="button" class="chip ${(e.closeReasons||[]).includes(k)?'on':''}" data-v="${k}" style="border-left:3px solid ${o.color}" onclick="this.classList.toggle('on')">${r.l}</button>`).join('')}</div></div>`).join('')}</div>
+      </div>
+      <div class="field-row">
+        <div class="field" id="f_urgeRWrap"><label id="f_urgeRLabel">¿En cuántos R ibas?</label>
+          <input type="number" id="f_urgeR" step="0.1" value="${e.urgeR!=null&&!isNaN(e.urgeR)?e.urgeR:''}" placeholder="ej. 0.8"></div>
+        <div class="field" id="f_afterCloseWrap"><label>Después de cerrar, ¿qué hizo el precio?</label>
+          <select id="f_afterClose"><option value="">— no registrado —</option>${Object.entries(AFTER_CLOSE).map(([k,l])=>`<option value="${k}" ${e.afterClose===k?'selected':''}>${l}</option>`).join('')}</select></div>
+      </div>
+      <div class="hint">Así el journal aprende cuándo tus ganas de cerrar aciertan y cuándo te hacen perder dinero.</div>
     </div>
     <div class="field-row">
       <div class="field" id="f_dolWrap"><label>¿Llegó al objetivo final?</label>
@@ -2873,6 +2832,7 @@ function tradeModal(t){
     hide($('#f_pnl')?.closest?.('.field'));
     hide($('#f_flags')?.closest?.('.field'));
     hide($('#f_psy'));
+    hide($('#f_mgmt'));
     hide($('#f_resultPreview'));
   }
   $('#modalBg')._flags=[...flags];
@@ -2893,10 +2853,145 @@ function tradeModal(t){
   checkHardRules();
   toggleBeFields();
   togglePsyMinutes();
+  toggleMgmtFields();
   // Freno activo: avisarlo al abrir un trade nuevo
   if(!SIM && !t && frenoState()) $('#modalBg .modal h2').insertAdjacentHTML('afterend',frenoHTML());
 }
 // Muestra los campos de BE según lo que se haya elegido
+/* ---------- GESTIÓN: ¿cerrar antes o aguantar? ----------
+   closeUrge: 'no' | 'closed' (cerré antes) | 'held' (quise cerrar pero aguanté)
+   closeReasons: motivos · urgeR: en cuántos R ibas · afterClose (si cerré): qué hizo el precio después */
+const CLOSE_GROUPS={
+  estructura:{label:'Estructura',color:'#4d9fff'},
+  tiempo:{label:'Tiempo',color:'#a78bfa'},
+  externo:{label:'Noticia / sesión',color:'#8a97a8'},
+  miedo:{label:'Miedo / asegurar',color:'#ffb84d'}
+};
+const CLOSE_REASONS={
+  struct_against:{g:'estructura',l:'Cambio de estructura en contra'},
+  struct_dislike:{g:'estructura',l:'No me gustaba la estructura'},
+  too_long:{g:'tiempo',l:'Llevaba mucho rato dentro'},
+  no_progress:{g:'tiempo',l:'El precio no avanzaba'},
+  news:{g:'externo',l:'Se acercaba una noticia'},
+  session_end:{g:'externo',l:'Fin de sesión / me iba'},
+  fear_turn:{g:'miedo',l:'Miedo a que se girara'},
+  secure:{g:'miedo',l:'Asegurar lo que iba ganando'}
+};
+const AFTER_CLOSE={tp:'Llegó a mi TP',sl:'Tocó mi stop',none:'Ni TP ni stop'};
+const URGE_LABELS={no:'No',closed:'Sí, y cerré',held:'Sí, pero aguanté'};
+const closeGroupOf=k=>(CLOSE_REASONS[k]||{}).g||'otro';
+// Cerré antes: R que habría sacado aguantando (null = falta el dato)
+function rIfHeld(t){
+  if(t.afterClose==='tp') return t.plannedR||0;
+  if(t.afterClose==='sl') return -1;
+  if(t.afterClose==='none') return t.realizedR||0;
+  return null;
+}
+const isClosedEarly=t=>t.closeUrge==='closed'||(t.exitType==='manual'&&t.closeUrge!=='held'&&t.closeUrge!=='no');
+const isHeld=t=>t.closeUrge==='held';
+// >0: la decisión fue buena (cerrar te dio más / aguantar te dio más)
+function closeGain(t){ const h=rIfHeld(t); return h==null?null:(t.realizedR||0)-h; }
+function heldGain(t){ return (t.urgeR==null||isNaN(t.urgeR))?null:(t.realizedR||0)-t.urgeR; }
+function mgmtStats(T){
+  const closed=T.filter(isClosedEarly), held=T.filter(isHeld);
+  const cK=closed.filter(t=>closeGain(t)!=null), hK=held.filter(t=>heldGain(t)!=null);
+  const sum=(a,f)=>a.reduce((x,t)=>x+f(t),0);
+  const reasons=Object.keys(CLOSE_REASONS).map(k=>{
+    const c=cK.filter(t=>(t.closeReasons||[]).includes(k)), h=hK.filter(t=>(t.closeReasons||[]).includes(k));
+    return {k, nc:c.length, cOk:c.filter(t=>closeGain(t)>0).length, cNet:sum(c,closeGain),
+               nh:h.length, hOk:h.filter(t=>heldGain(t)>0).length, hNet:sum(h,heldGain),
+               nAll:T.filter(t=>(t.closeReasons||[]).includes(k)&&(isClosedEarly(t)||isHeld(t))).length};
+  }).filter(r=>r.nAll);
+  const turned=T.filter(t=>!isClosedEarly(t)&&t.mfe!=null&&!isNaN(t.mfe)&&t.mfe>=1&&(t.realizedR||0)<=0);
+  return {closed,held,cK,hK,cNet:sum(cK,closeGain),hNet:sum(hK,heldGain),
+    cOk:cK.filter(t=>closeGain(t)>0).length,hOk:hK.filter(t=>heldGain(t)>0).length,
+    missingC:closed.length-cK.length,missingH:held.length-hK.length,reasons,turned};
+}
+// Formulario
+function mgmtUrgeChips(cur){
+  return `<div class="chips" id="f_urge">${Object.entries(URGE_LABELS).map(([k,l])=>`<button type="button" class="chip ${cur===k?'on good':''}" data-v="${k}" onclick="pickUrge('${k}')">${l}</button>`).join('')}</div>`;
+}
+function pickUrge(k){
+  const cur=$('#f_urge .chip.on')?.dataset.v;
+  $$('#f_urge .chip').forEach(c=>c.className='chip');
+  if(cur!==k) $(`#f_urge [data-v="${k}"]`).className='chip on good';
+  toggleMgmtFields();
+}
+function toggleMgmtFields(){
+  const ex=$('#f_exitType')?.value;
+  if(ex==='manual' && !$('#f_urge .chip.on')) $('#f_urge [data-v="closed"]')?.classList.add('on','good');
+  const u=$('#f_urge .chip.on')?.dataset.v||'';
+  const show=(id,on)=>{ const el=$(id); if(el) el.style.display=on?'':'none'; };
+  show('#f_closeReasonsWrap',u==='closed'||u==='held');
+  show('#f_urgeRWrap',u==='closed'||u==='held');
+  show('#f_afterCloseWrap',u==='closed');
+  const lbl=$('#f_urgeRLabel'); if(lbl) lbl.innerHTML=u==='closed'?'¿En cuántos R ibas al cerrar? <span class="hint">si no lo pones, se usa el R realizado</span>':'¿En cuántos R ibas cuando quisiste cerrar?';
+}
+function renderGestion(v,T){
+  const m=mgmtStats(T);
+  const R1=x=>(x>0?'+':'')+fmt(x,1)+'R';
+  const R2=x=>x==null||isNaN(x)?'—':(x>0?'+':'')+fmt(x,2)+'R';
+  const ins=[];
+  if(!m.closed.length&&!m.held.length){
+    v.innerHTML=`<div class="section-title">Gestión: ¿cerrar o aguantar? ${helpIcon("gestiontab")}</div>
+      <div class="empty"><div class="ico">⚖️</div><p class="hint" style="max-width:440px;margin:0 auto">Aún no hay datos. En cada trade, en <b>"¿Te entraron ganas de cerrar antes?"</b>, marca si cerraste o aguantaste, el motivo y en cuántos R ibas. Si cerraste, apunta también qué hizo el precio después. Con eso te digo en qué situaciones te conviene cerrar y en cuáles aguantar.</p></div>
+      <div class="card" style="margin-top:14px"><h3>¿Te compensa mover el stop a BE? ${helpIcon("beanalysis")}</h3>${beCard(T)}</div>`;
+    return;
+  }
+  if(m.cK.length>=3) ins.push(m.cNet>=0?['',`Cerrar antes te ha <b>compensado</b>: ${R1(m.cNet)} respecto a haber aguantado, acertando ${m.cOk} de ${m.cK.length} veces.`]:['bad',`Cerrar antes te ha <b>costado ${fmt(-m.cNet,1)}R</b> respecto a haber aguantado: solo acertaste ${m.cOk} de ${m.cK.length} veces.`]);
+  if(m.hK.length>=3) ins.push(m.hNet>=0?['',`Cuando aguantas pese a las ganas de cerrar, ganas <b>${R1(m.hNet)}</b> más que si hubieras cerrado (${m.hOk} de ${m.hK.length} veces te fue mejor).`]:['warn',`Cuando aguantas pese a las ganas de cerrar, sacas <b>${R1(m.hNet)}</b> respecto a haber cerrado: tus ganas de cerrar suelen tener razón.`]);
+  const good=m.reasons.filter(r=>r.nc>=3&&r.cNet>0).sort((a,b)=>b.cNet-a.cNet)[0];
+  const bad=m.reasons.filter(r=>r.nc>=3&&r.cNet<0).sort((a,b)=>a.cNet-b.cNet)[0];
+  if(good) ins.push(['',`Cuando cierras por <b>"${CLOSE_REASONS[good.k].l}"</b> sueles acertar (${good.cOk} de ${good.nc}, ${R1(good.cNet)}). Ese motivo merece ser una regla de salida.`]);
+  if(bad) ins.push(['bad',`Cuando cierras por <b>"${CLOSE_REASONS[bad.k].l}"</b> sueles equivocarte (${bad.cOk} de ${bad.nc} aciertos, ${R1(bad.cNet)}). Ahí te conviene aguantar.`]);
+  if(m.turned.length>=3) ins.push(['warn',`<b>${m.turned.length} trades</b> llegaron a ir 1R o más a tu favor y acabaron en pérdida o a cero sin que cerraras. Revisa si tenían algo en común.`]);
+  if(m.missingC) ins.push(['warn',`Te falta apuntar qué hizo el precio después en <b>${m.missingC}</b> cierre(s) anticipado(s). Sin ese dato no cuentan en el análisis.`]);
+  if(!ins.length) ins.push(['','Con 3 o más casos de cada tipo empezarás a ver conclusiones. Sigue apuntando.']);
+  const rows=m.reasons.sort((a,b)=>b.nAll-a.nAll).map(r=>{
+    // Qué conviene: cerrar es bueno si cNet>0 o si aguantar te ha ido mal (hNet<0); y al revés
+    const cGood=r.nc?r.cNet>0:null, hGood=r.nh?r.hNet>0:null;
+    const closeVote=(cGood===true)||(hGood===false), holdVote=(hGood===true)||(cGood===false);
+    const verdict=(r.nc+r.nh)<3?'<span class="hint">pocos datos</span>':
+      closeVote&&!holdVote?'<span class="tag ok">Cierra</span>':
+      holdVote&&!closeVote?'<span class="tag warn">Aguanta</span>':
+      cGood===false&&hGood===false?'<span class="tag bad">Ninguna: revisa la entrada</span>':
+      '<span class="tag neutral">Las dos funcionan</span>';
+    return `<tr>
+      <td style="font-family:var(--sans);font-weight:600"><span class="dot" style="background:${CLOSE_GROUPS[closeGroupOf(r.k)].color};margin-right:6px"></span>${CLOSE_REASONS[r.k].l}</td>
+      <td>${r.nc?`${r.cOk}/${r.nc} · <span class="${cls(r.cNet)}">${R1(r.cNet)}</span>`:'—'}</td>
+      <td>${r.nh?`${r.hOk}/${r.nh} · <span class="${cls(r.hNet)}">${R1(r.hNet)}</span>`:'—'}</td>
+      <td>${verdict}</td></tr>`;
+  }).join('');
+  const items=[...m.closed.map(t=>{ const g=closeGain(t);
+      return {t,tag:`cerré${t.closeReasons&&t.closeReasons.length?' · '+t.closeReasons.map(k=>(CLOSE_REASONS[k]||{}).l||k).join(', '):''} · ${g==null?'falta qué hizo después':g>0?'acerté '+R2(g):g<0?'me costó '+R2(g):'igual'}`,tone:g==null?'warn':g>0?'ok':g<0?'bad':'neutral',o:g==null?0:1}; }),
+    ...m.held.map(t=>{ const g=heldGain(t);
+      return {t,tag:`aguanté${t.closeReasons&&t.closeReasons.length?' · '+t.closeReasons.map(k=>(CLOSE_REASONS[k]||{}).l||k).join(', '):''} · ${g==null?'sin R al querer cerrar':g>0?'gané '+R2(g):g<0?'perdí '+R2(g):'igual'}`,tone:g==null?'neutral':g>0?'ok':g<0?'bad':'neutral',o:2}; })]
+    .sort((a,b)=>a.o-b.o||(a.t.date<b.t.date?1:-1));
+  v.innerHTML=`
+    <div class="section-title">Gestión: ¿cerrar o aguantar? ${helpIcon("gestiontab")}</div>
+    <div class="grid g-4" style="margin-bottom:14px">
+      ${statCard('Cerraste antes', m.closed.length, m.cK.length?`acertaste ${m.cOk} de ${m.cK.length}`:'falta qué hizo después')}
+      ${statCard('Balance de cerrar', m.cK.length?R1(m.cNet):'—', 'frente a haber aguantado', m.cK.length?cls(m.cNet):'')}
+      ${statCard('Quisiste cerrar y aguantaste', m.held.length, m.hK.length?`te fue mejor ${m.hOk} de ${m.hK.length}`:'apunta en cuántos R ibas')}
+      ${statCard('Balance de aguantar', m.hK.length?R1(m.hNet):'—', 'frente a haber cerrado', m.hK.length?cls(m.hNet):'')}
+    </div>
+    <div style="margin-bottom:14px">${ins.map(([c,t])=>`<div class="insight ${c}">${t}</div>`).join('')}</div>
+    <div class="card" style="margin-bottom:14px">
+      <h3>¿Cerrar o aguantar? Según el motivo</h3>
+      <div class="table-wrap" style="border:none"><table style="min-width:auto">
+        <thead><tr><th>Motivo</th><th>Cuando cerraste<br><span style="text-transform:none;font-weight:400">aciertos · balance</span></th><th>Cuando aguantaste<br><span style="text-transform:none;font-weight:400">mejor · balance</span></th><th>Qué te conviene</th></tr></thead>
+        <tbody>${rows||'<tr><td colspan="4" class="hint">Marca el motivo en tus trades para ver esta tabla.</td></tr>'}</tbody>
+      </table></div>
+      <div class="hint" style="margin-top:8px">Cerrar es un acierto si aguantando habrías sacado menos (el precio fue a tu stop o no llegó a más). Aguantar es un acierto si acabaste con más R de los que llevabas cuando quisiste cerrar.</div>
+      ${tradeDrillList(items,{label:'Ver los trades'})}
+    </div>
+    <div class="card" style="margin-bottom:14px">
+      <h3>Trades que se dieron la vuelta ${helpIcon("turned")}</h3>
+      ${m.turned.length?`<p class="hint" style="margin:0 0 4px">${m.turned.length} trade(s) llegaron a ir 1R o más a tu favor y acabaron en pérdida o a cero.</p>${tradeDrillList(m.turned.map(t=>({t,tag:`llegó a ${R2(t.mfe)} · acabó en ${R2(t.realizedR||0)}`,tone:'bad'})),{label:'Ver los trades'})}`:'<p class="hint">Ninguno de momento: tus trades que fueron 1R a favor no se han dado la vuelta. Necesita el MFE apuntado en cada trade.</p>'}
+    </div>
+    <div class="card" style="margin-bottom:14px"><h3>¿Te compensa mover el stop a BE? ${helpIcon("beanalysis")}</h3>${beCard(T)}</div>`;
+}
+
 // ---------- Vídeos de la operación (enlaces: YouTube, Drive, Loom…) ----------
 const isUrl=u=>/^https?:\/\/\S+$/i.test(String(u||'').trim());
 function videoRow(u){
@@ -3203,6 +3298,11 @@ function saveTrade(id){
     flags:[...flags],
     note:$('#f_note').value.trim(),
     videos:vids,
+    closeUrge:$('#f_urge .chip.on')?.dataset.v||'',
+    closeReasons:['closed','held'].includes($('#f_urge .chip.on')?.dataset.v)?$$('#f_closeReasons .chip.on').map(c=>c.dataset.v):[],
+    urgeR:(()=>{ const u=$('#f_urge .chip.on')?.dataset.v; const x=parseFloat($('#f_urgeR')?.value);
+      if(u==='held') return x; if(u==='closed') return isNaN(x)?(isNaN(realizedR)?NaN:realizedR):x; return NaN; })(),
+    afterClose:$('#f_urge .chip.on')?.dataset.v==='closed'?($('#f_afterClose')?.value||''):'',
     interp:psyVal('interp'), tamano:psyVal('tamano'), reentrada:psyVal('reentrada'),
     reentradaMin:psyVal('reentrada')==='Sí'?parseFloat($('#f_psyMin')?.value):NaN,
     emoEntrada:psyVal('emoEntrada'), emoSalida:psyVal('emoSalida'), dialogo:psyVal('dialogo'),
@@ -3694,6 +3794,11 @@ function buildAIReport(){
     const wM=arr.filter(t=>t.result==='win'&&t.mae!=null&&!isNaN(t.mae)), lM=arr.filter(t=>t.result==='loss'&&t.mae!=null&&!isNaN(t.mae));
     if(wM.length||lM.length) L.push(`MAE: ganadores media ${wM.length?num(wM.reduce((s,t)=>s+maeOf(t),0)/wM.length):'—'}R, máximo ${wM.length?num(Math.max(...wM.map(maeOf))):'—'}R (${wM.length}) · perdedores media ${lM.length?num(lM.reduce((s,t)=>s+maeOf(t),0)/lM.length):'—'}R (${lM.length})`);
     // BE
+    const mg=mgmtStats(arr);
+    if(mg.closed.length||mg.held.length){
+      L.push(`Gestión: cerró antes ${mg.closed.length} veces (con dato ${mg.cK.length}, acertó ${mg.cOk}, balance frente a aguantar ${fmtR(mg.cNet)}) · quiso cerrar y aguantó ${mg.held.length} (con dato ${mg.hK.length}, le fue mejor ${mg.hOk}, balance frente a cerrar ${fmtR(mg.hNet)}) · trades que fueron ≥1R a favor y acabaron ≤0 sin cerrar: ${mg.turned.length}`);
+      if(mg.reasons.length) L.push('  Por motivo: '+mg.reasons.map(r=>`${CLOSE_REASONS[r.k].l}: cerró ${r.nc} (acertó ${r.cOk}, ${fmtR(r.cNet)}), aguantó ${r.nh} (mejor ${r.hOk}, ${fmtR(r.hNet)})`).join(' | '));
+    }
     const bA=beAnalysis(arr);
     if(bA.used.length){
       L.push(`Break-even: movió el stop a BE en ${bA.used.length} trades · le sacó en BE ${bA.stopped.length} · de ellos, sin BE ${bA.tp.length} habrían llegado al TP (-${num(bA.lostR,1)}R) y ${bA.sl.length} habrían tocado el stop original (+${num(bA.savedR,1)}R ahorrados), ${bA.none.length} sin diferencia, ${bA.missing} sin dato · balance neto del BE: ${fmtR(bA.net)} (${fmt$(bA.net$)})${bA.base.length?` · R total con BE ${fmtR(bA.withBE)} vs sin BE ${fmtR(bA.withoutBE)} en ${bA.base.length} trades`:''}`);
@@ -3781,6 +3886,7 @@ function buildAIReport(){
   L.push('- Trades simulados (sección 6, identificados como [S1], [S2]...): no operados, resultado hipotético. No mezclarlos con los reales ([T1], [T2]...).');
   L.push('- Copias (⧉): cuando el trader toma el MISMO trade en varias cuentas, se registra una vez por cuenta y en las estadísticas cuenta como un trade por cuenta (así lo ha decidido el trader). Cada copia indica con qué otros [T#] comparte decisión; las "decisiones únicas" del bloque de estadísticas son los trades sin duplicar. Para analizar el proceso de decisión (win rate real del setup, errores, disciplina) ten en cuenta que una misma decisión pesa tantas veces como cuentas.');
   L.push('- Días mínimos (sección 7, [D1], [D2]...): en cuentas fondeadas, trades hechos solo para cumplir los días mínimos de la prop (mucho riesgo para un objetivo pequeño, p. ej. arriesgar 600$ para ganar 100$), con sus propias reglas. NO están en las estadísticas de las secciones 1, 2 y 4 (no son el sistema de trading); su dinero SÍ está en el balance de las cuentas (sección 3).');
+  L.push('- Gestión (cerrar o aguantar): en cada trade se indica si tuvo ganas de cerrar antes y si cerró o aguantó, el motivo y en cuántos R iba. Cerrar es acierto si aguantando habría sacado menos (según lo que hizo el precio después: TP = R planificado, stop = -1R); aguantar es acierto si acabó con más R de los que llevaba al querer cerrar.');
   L.push('- Break-even: en cada trade se indica si movió el stop a BE y a cuántos R. Si le sacó en BE, apunta qué habría pasado sin moverlo (habría llegado al TP / habría tocado el stop original / ninguno). Balance del BE = R ahorrados en los que habrían tocado el stop (R realizado + 1) − R perdidos en los que habrían llegado al TP (R planificado − R realizado).');
   L.push('- Muestras pequeñas (sobre todo en meses sueltos) dan métricas poco fiables; tenlo en cuenta al sacar conclusiones.');
   line();
@@ -3867,6 +3973,7 @@ function buildAIReport(){
     const psy=[t.interp&&('entrada: '+t.interp), t.tamano&&('tamaño: '+t.tamano), t.reentrada&&('reentrada tras stop: '+t.reentrada+(t.reentradaMin!=null&&!isNaN(t.reentradaMin)?' ('+t.reentradaMin+' min)':'')), t.emoEntrada&&('emoción al entrar: '+t.emoEntrada), t.emoSalida&&('al salir: '+t.emoSalida), t.dialogo&&('se dijo: "'+t.dialogo+'"')].filter(Boolean);
     if(psy.length) L.push(`  Psicología: ${psy.join(' · ')}`);
     if((t.videos||[]).length) L.push(`  Vídeos de la operación: ${t.videos.join(' · ')}`);
+    if(t.closeUrge==='closed'||t.closeUrge==='held') L.push(`  Ganas de cerrar antes: ${URGE_LABELS[t.closeUrge]}${(t.closeReasons||[]).length?' · motivo: '+t.closeReasons.map(k=>(CLOSE_REASONS[k]||{}).l||k).join(', '):''}${t.urgeR!=null&&!isNaN(t.urgeR)?' · iba en '+num(t.urgeR)+'R':''}${t.closeUrge==='closed'?' · después el precio: '+(AFTER_CLOSE[t.afterClose]||'sin dato'):''}`);
     if(t.note) L.push(`  Nota del trader: ${t.note.replace(/\s*\n\s*/g,' ')}`);
   };
   T.forEach((t,i)=>tradeDetail(t,i,'T'));
