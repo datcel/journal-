@@ -218,6 +218,7 @@ const HELP_TEXTS={
   missedtime:['Evolución','Cuántas operaciones dejas pasar cada semana, separadas por grupo de motivo. Lo ideal es que las psicológicas vayan bajando con el tiempo.'],
   psytab:['Tu mapa psicológico','Lo que dicen tus datos, no tus sensaciones. Cruza cómo llegas a la sesión (check-in) y cómo te sientes en cada trade con tus resultados en R y tus errores.'],
   frenos:['Frenos','Cuántos resultados seguidos en el mismo día activan el aviso. Al saltar, verás una franja arriba en toda la app y al abrir un trade nuevo.'],
+  byhour:['Por hora de entrada','Tu rendimiento según la hora a la que entras, en franjas de 30 minutos. Sirve para encontrar las horas en las que mejor operas y comprobar reglas de horario, como no entrar en Londres después de las 9:30.'],
   gestiontab:['Cerrar o aguantar','Compara lo que sacaste al cerrar antes de tiempo con lo que habrías sacado aguantando (según lo que hizo el precio después), y lo que ganaste aguantando cuando tenías ganas de cerrar. Separado por motivo, te dice en qué situaciones te conviene cerrar y en cuáles aguantar.'],
   turned:['Trades que se dieron la vuelta','Trades que llegaron a ir al menos 1R a tu favor y acabaron en pérdida o a cero sin que cerraras. Son el otro lado de la moneda: los casos en los que cerrar sí te habría compensado.'],
   // Sizing
@@ -1138,6 +1139,17 @@ function renderPerformance(v, T){
       <h3>Por setup</h3>${breakdownTable(breakdown(T,'setup'))}
     </div>
     <div class="card" style="margin-bottom:14px">
+      <h3>Por hora de entrada ${helpIcon("byhour")}</h3>
+      ${(()=>{
+        const withT=T.filter(t=>/^\d{2}:\d{2}$/.test(t.time||''));
+        if(!withT.length) return `<p class="hint">Apunta la <b>hora de entrada</b> en tus trades para ver aquí en qué franjas te va mejor. Así comprobarás, por ejemplo, tu regla de no entrar en Londres después de las 9:30.</p>`;
+        const slot=t=>{ const [h,m]=t.time.split(':').map(Number); const a=h*60+(m<30?0:30), b=a+30, f=x=>String(Math.floor(x/60)).padStart(2,'0')+':'+String(x%60).padStart(2,'0'); return f(a)+'–'+f(b); };
+        const rows=breakdown(withT.map(t=>({...t,_k:slot(t)})),'_k').sort((a,b)=>a.key.localeCompare(b.key));
+        const lon=withT.filter(t=>t.session===LONDON_SESSION), early=lon.filter(t=>t.time<LONDON_CUTOFF), late=lon.filter(t=>t.time>=LONDON_CUTOFF);
+        return breakdownTable(rows)+(early.length&&late.length?`<div class="insight ${expectancy(late)<expectancy(early)?'':'warn'}" style="margin-top:12px">En Londres: antes de las 9:30 sacas <b>${fmtR(expectancy(early))}</b> por trade (${early.length}); a partir de las 9:30, <b>${fmtR(expectancy(late))}</b> (${late.length}). ${expectancy(late)<expectancy(early)?'Los datos confirman tu regla.':'De momento los datos no confirman tu regla; sigue registrando.'}${early.length+late.length<20?' Con menos de 20 trades aún es orientativo.':''}</div>`:'')+`<div class="hint" style="margin-top:6px">${withT.length} de ${T.length} trades tienen la hora apuntada. Franjas de 30 minutos, hora de Madrid.</div>`;
+      })()}
+    </div>
+    <div class="card" style="margin-bottom:14px">
       <h3>Tu estrategia por partes ${helpIcon("movetype")}</h3>
       ${strategyBreakdowns(T)}
     </div>
@@ -2011,10 +2023,16 @@ function innegFailed(type, checked){ return (INNEG_INDEX[type]||[]).filter(i=>!(
 // Reglas que se añaden SOLO en trades de cuentas fondeadas (al final, para no mover las demás). Ahora ninguna.
 const PLAN_FUNDED_EXTRA=[];
 // Devuelve la checklist del tipo de entrada (por defecto Impulso).
+// Solo en la sesión de Londres (desde dic-2026): va al final para no mover las demás reglas
+const LONDON_SESSION='Londres (9-14:30h)';
+const LONDON_CUTOFF='09:30';
+const PLAN_LONDON_EXTRA=['Londres: entro antes de las 9:30 (a partir de las 9:30-10h se vuelve errático)'];
 function planChecklist(entryType, phase, session){
   if(entryType==='dia_minimo') return PLAN_DIA_MINIMO;   // tiene sus propias reglas
   const base = entryType==='retroceso' ? PLAN_RETROCESO : PLAN_IMPULSO;
-  return (phase==='funded' && PLAN_FUNDED_EXTRA.length) ? [...base, ...PLAN_FUNDED_EXTRA] : base;
+  const list = (phase==='funded' && PLAN_FUNDED_EXTRA.length) ? [...base, ...PLAN_FUNDED_EXTRA] : [...base];
+  if(session===LONDON_SESSION) list.push(...PLAN_LONDON_EXTRA);
+  return list;
 }
 // Fase del trade que se está editando en el formulario (manual o deducida de la cuenta)
 // Fase del último trade guardado (para proponerla por defecto en uno nuevo)
@@ -2682,13 +2700,14 @@ function tradeModal(t){
       <div id="f_plan"></div>
       <div class="plan-count" id="f_planCount"></div>
     </div>
-    <div class="field-row">
+    <div class="field-row-3">
       <div class="field"><label>Fecha</label><input type="date" id="f_date" value="${e.date||todayISO()}"></div>
+      <div class="field"><label>Hora de entrada</label><input type="time" id="f_time" value="${esc(e.time||'')}" oninput="checkHardRules()"></div>
       <div class="field"><label>Símbolo</label><select id="f_symbol">${SYMBOLS.map(s=>`<option ${(e.symbol||'MNQ')===s?'selected':''}>${s}</option>`).join('')}</select></div>
     </div>
     <div class="field-row">
       <div class="field"><label>Setup <span class="hint" id="f_setupAuto"></span></label><select id="f_setup">${SETUPS.map(s=>`<option ${e.setup===s?'selected':''}>${s}</option>`).join('')}</select></div>
-      <div class="field"><label>Sesión</label><select id="f_session" onchange="rebuildChecklist()">${SESSIONS.map(s=>`<option ${defSession===s?'selected':''}>${s}</option>`).join('')}</select></div>
+      <div class="field"><label>Sesión</label><select id="f_session" onchange="rebuildChecklist();checkHardRules()">${SESSIONS.map(s=>`<option ${defSession===s?'selected':''}>${s}</option>`).join('')}</select></div>
     </div>
     <div class="field"><label>Fractal de referencia <span class="hint">el que rompió o donde está la zona del macro</span></label>
       <select id="f_moveType" onchange="toggleMoveOther()">
@@ -3020,6 +3039,8 @@ function checkHardRules(){
   const msgs=[];
   if(!isNaN(pips) && pips>200) msgs.push(`Stop de ${fmt(pips,0)} pips: más de 200. Según tu plan, esta operación <b>no se ejecuta</b>.`);
   if(!isNaN(rr) && rr<2 && $('#f_entryType')?.value!=='dia_minimo') msgs.push(`R planificado ${fmt(rr,1)}: por debajo de 1:2. Según tu plan, <b>no se ejecuta</b>.`);
+  const tm=$('#f_time')?.value||'';
+  if(tm && $('#f_session')?.value===LONDON_SESSION && tm>=LONDON_CUTOFF && TRADE_MODE==='real') msgs.push(`Entrada en Londres a las ${tm}: tu regla es entrar <b>antes de las 9:30</b>.`);
   w.innerHTML=msgs.join('<br>');
   w.style.display=msgs.length?'':'none';
 }
@@ -3266,6 +3287,7 @@ function saveTrade(id){
     id:id||uid(),
     createdAt:existing?.createdAt||Date.now(),
     date:$('#f_date').value,
+    time:$('#f_time')?.value||'',
     symbol:$('#f_symbol').value.trim().toUpperCase(),
     setup: checklistUntouched ? setupSel : own.setup,
     session:$('#f_session').value,
@@ -3950,7 +3972,7 @@ function buildAIReport(){
   L.push('## 4. DETALLE DE CADA TRADE (orden cronológico)');
   const tradeDetail=(t,i,pre)=>{
     const ph=tradePhase(t);
-    L.push(`[${pre}${i+1}] ${t.date} (${dow(t.date)}) · ${t.symbol||'—'} · cuenta: ${t.account||'sin cuenta'} · fase: ${ph==='funded'?'FUNDED':ph==='eval'?'EVAL':'—'}`);
+    L.push(`[${pre}${i+1}] ${t.date}${t.time?' '+t.time:''} (${dow(t.date)}) · ${t.symbol||'—'} · cuenta: ${t.account||'sin cuenta'} · fase: ${ph==='funded'?'FUNDED':ph==='eval'?'EVAL':'—'}`);
     const cs=pre==='T'?copySiblings(t):[];
     if(cs.length) L.push(`  ⧉ COPIA: es el mismo trade (misma entrada y misma decisión) que ${cs.map(x=>`[T${tIdx.get(x.id)+1}] (cuenta ${x.account||'sin cuenta'})`).join(', ')}. Solo cambian cuenta, riesgo y P&L.`);
     L.push(`  Tipo de entrada: ${ENTRY_TYPE_LABELS[t.entryType]||'no registrado (trade antiguo)'} · Setup: ${(t.setup||'—').replace('Setup ','')} · Sesión: ${t.session||'—'}${t.moveType?` · Fractal: ${MOVE_TYPES[t.moveType]||t.moveType}`:''}${t.direction?' · '+(DIRECTIONS[t.direction]||t.direction):''}${t.zone?' · '+(ZONE_TYPES[t.zone]||t.zone):''}${t.targetType?' · Objetivo elegido: '+(TARGET_TYPES[t.targetType]||t.targetType):''}${t.stopPips!=null&&!isNaN(t.stopPips)?' · Stop: '+num(t.stopPips,0)+' pips':''}`);
