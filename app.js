@@ -2004,7 +2004,16 @@ const PLAN_RETROCESO=[...PLAN_INNEGOCIABLES,
   'La misma acción de quiebre en 1m',
   'Salida en la siguiente zona decisional/extrema o en 1:2, lo que llegue antes'
 ];
-// Día mínimo (fondeadas): trade para cumplir los días mínimos de la prop (riesgo alto, objetivo pequeño).
+// Continuación (desde dic-2026): entrada a favor del movimiento en una zona de M15 o en el último fractal de H1.
+const PLAN_CONTINUACION=[...PLAN_INNEGOCIABLES,
+  'El precio está en una zona de M15 o en el último fractal de H1, a favor del movimiento',
+  'Zona extrema y zona decisional marcadas',
+  'Quiebre confirmado en 5m',
+  'La misma acción de quiebre en 1m',
+  'Objetivo decidido antes de entrar: 1:2 o siguiente zona, lo que llegue antes'
+];
+// Día mínimo (fondeadas): YA NO se puede elegir en trades nuevos (dic-2026); se conserva para los trades antiguos.
+// Trade para cumplir los días mínimos de la prop (riesgo alto, objetivo pequeño).
 // NO es trading normal: va APARTE de las estadísticas de rendimiento y disciplina, pero el dinero sí cuenta
 // (balance de la cuenta, ROI y P&L del calendario).
 const PLAN_DIA_MINIMO=[
@@ -2012,12 +2021,13 @@ const PLAN_DIA_MINIMO=[
   'El precio está dentro de una zona extrema o decisional (15m o más)',
   'Quiebre confirmado en 5m'
 ];
-const ENTRY_TYPE_LABELS={impulso:'Impulso',retroceso:'Retroceso',dia_minimo:'Día mínimo (fondeada)',
+const ENTRY_TYPE_LABELS={impulso:'Impulso',retroceso:'Retroceso',continuacion:'Continuación',dia_minimo:'Día mínimo (fondeada)',
   // tipos antiguos (solo por si se importa un journal viejo)
-  manipulacion:'Manipulación (antiguo)',manipulacion_ltf:'Manipulación LTF (antiguo)',continuacion:'Continuación (antiguo)'};
+  manipulacion:'Manipulación (antiguo)',manipulacion_ltf:'Manipulación LTF (antiguo)'};
+const MAIN_ENTRY_TYPES=['impulso','retroceso','continuacion'];
 const isMinDay=t=>!!t&&t.entryType==='dia_minimo';
 // Posiciones de las reglas innegociables en cada checklist y el error que se marca si fallan
-const INNEG_INDEX={impulso:[0,1,2],retroceso:[0,1,2]};
+const INNEG_INDEX={impulso:[0,1,2],retroceso:[0,1,2],continuacion:[0,1,2]};
 const INNEG_FLAGS=['sl_over','rr_low','doubt'];
 function innegFailed(type, checked){ return (INNEG_INDEX[type]||[]).filter(i=>!(checked||[]).includes(i)); }
 // Reglas que se añaden SOLO en trades de cuentas fondeadas (al final, para no mover las demás). Ahora ninguna.
@@ -2029,7 +2039,7 @@ const LONDON_CUTOFF='09:30';
 const PLAN_LONDON_EXTRA=['Londres: entro antes de las 9:30 (a partir de las 9:30-10h se vuelve errático)'];
 function planChecklist(entryType, phase, session){
   if(entryType==='dia_minimo') return PLAN_DIA_MINIMO;   // tiene sus propias reglas
-  const base = entryType==='retroceso' ? PLAN_RETROCESO : PLAN_IMPULSO;
+  const base = entryType==='retroceso' ? PLAN_RETROCESO : entryType==='continuacion' ? PLAN_CONTINUACION : PLAN_IMPULSO;
   const list = (phase==='funded' && PLAN_FUNDED_EXTRA.length) ? [...base, ...PLAN_FUNDED_EXTRA] : [...base];
   if(session===LONDON_SESSION) list.push(...PLAN_LONDON_EXTRA);
   return list;
@@ -2124,8 +2134,26 @@ const SESSIONS=['Asia (0-9h)','Londres (9-14:30h)','Nueva York (14:30-22h)','Fue
 const MOVE_TYPES={
   d1:'Diario',
   h4:'4H',
-  h1:'1H'
+  h1:'1H',
+  m15z:'Zona de M15',          // solo Continuación
+  h1last:'Último fractal de H1' // solo Continuación
 };
+// Qué opciones de fractal salen según el tipo de entrada
+const MOVE_TYPES_CONT=['m15z','h1last'];
+function moveTypesFor(entryType){
+  const keys=entryType==='continuacion'?MOVE_TYPES_CONT:Object.keys(MOVE_TYPES).filter(k=>!MOVE_TYPES_CONT.includes(k));
+  return keys.map(k=>[k,MOVE_TYPES[k]]);
+}
+// Rehace el desplegable de fractal al cambiar el tipo de entrada (conserva lo elegido si sigue siendo válido)
+function rebuildMoveOptions(){
+  const sel=$('#f_moveType'); if(!sel) return;
+  const type=$('#f_entryType')?.value||'impulso';
+  const cur=sel.value;
+  const opts=moveTypesFor(type);
+  // un valor guardado que ya no encaja con el tipo se mantiene visible para no perderlo
+  const keep=cur&&!opts.some(([k])=>k===cur)&&MOVE_TYPES[cur]?[[cur,MOVE_TYPES[cur]+' (no habitual en este tipo)']]:[];
+  sel.innerHTML=`<option value="">— no registrado —</option>`+[...opts,...keep].map(([k,l])=>`<option value="${k}" ${cur===k?'selected':''}>${l}</option>`).join('');
+}
 const ZONE_TYPES={extrema:'Zona extrema',decisional:'Zona decisional'};
 const DIRECTIONS={long:'Largo (compra)',short:'Corto (venta)'};
 const TARGET_TYPES={rr2:'Asegurar 1:2',zona:'Siguiente zona / alto-bajo del macro'};
@@ -2690,8 +2718,8 @@ function tradeModal(t){
       <select id="f_entryType" onchange="rebuildChecklist()">
         <option value="impulso" ${(e.entryType||'impulso')==='impulso'?'selected':''}>Impulso (precio ya en zona del macro)</option>
         <option value="retroceso" ${e.entryType==='retroceso'?'selected':''}>Retroceso</option>
-        ${e.entryType&&ENTRY_TYPE_LABELS[e.entryType]&&!['impulso','retroceso','dia_minimo'].includes(e.entryType)?`<option value="${e.entryType}" selected>${ENTRY_TYPE_LABELS[e.entryType]}</option>`:''}
-        ${SIM?'':`<option value="dia_minimo" ${e.entryType==='dia_minimo'?'selected':''}>Día mínimo (fondeada)</option>`}
+        <option value="continuacion" ${e.entryType==='continuacion'?'selected':''}>Continuación (zona de M15 o último fractal de H1)</option>
+        ${e.entryType&&ENTRY_TYPE_LABELS[e.entryType]&&!MAIN_ENTRY_TYPES.includes(e.entryType)?`<option value="${e.entryType}" selected>${ENTRY_TYPE_LABELS[e.entryType]}${e.entryType==='dia_minimo'?' — ya no se usa':''}</option>`:''}
       </select>
       <div class="hint" id="f_entryHint" style="margin-top:6px;display:none"></div>
     </div>
@@ -2712,7 +2740,7 @@ function tradeModal(t){
     <div class="field"><label>Fractal de referencia <span class="hint">el que rompió o donde está la zona del macro</span></label>
       <select id="f_moveType" onchange="toggleMoveOther()">
         <option value="" ${!e.moveType?'selected':''}>— no registrado —</option>
-        ${Object.entries(MOVE_TYPES).map(([k,l])=>`<option value="${k}" ${e.moveType===k?'selected':''}>${l}</option>`).join('')}
+        ${[...moveTypesFor(e.entryType||'impulso'),...(e.moveType&&MOVE_TYPES[e.moveType]&&!moveTypesFor(e.entryType||'impulso').some(([k])=>k===e.moveType)?[[e.moveType,MOVE_TYPES[e.moveType]+' (no habitual en este tipo)']]:[])].map(([k,l])=>`<option value="${k}" ${e.moveType===k?'selected':''}>${l}</option>`).join('')}
       </select>
       <input type="text" id="f_moveOther" placeholder="Especifica..." value="${e.moveOther||''}" style="margin-top:8px;display:none">
     </div>
@@ -3054,6 +3082,7 @@ function rebuildChecklist(initial){
   const cPhase=checklistPhase();
   const sess=$('#f_session')?.value||'';
   const hintEl=$('#f_entryHint');
+  if(!initial) rebuildMoveOptions();
   if(hintEl){
     const md=type==='dia_minimo';
     hintEl.style.display=md?'':'none';
@@ -3907,13 +3936,13 @@ function buildAIReport(){
   L.push('- "—" significa sin datos (no cero).');
   L.push('- Trades simulados (sección 6, identificados como [S1], [S2]...): no operados, resultado hipotético. No mezclarlos con los reales ([T1], [T2]...).');
   L.push('- Copias (⧉): cuando el trader toma el MISMO trade en varias cuentas, se registra una vez por cuenta y en las estadísticas cuenta como un trade por cuenta (así lo ha decidido el trader). Cada copia indica con qué otros [T#] comparte decisión; las "decisiones únicas" del bloque de estadísticas son los trades sin duplicar. Para analizar el proceso de decisión (win rate real del setup, errores, disciplina) ten en cuenta que una misma decisión pesa tantas veces como cuentas.');
-  L.push('- Días mínimos (sección 7, [D1], [D2]...): en cuentas fondeadas, trades hechos solo para cumplir los días mínimos de la prop (mucho riesgo para un objetivo pequeño, p. ej. arriesgar 600$ para ganar 100$), con sus propias reglas. NO están en las estadísticas de las secciones 1, 2 y 4 (no son el sistema de trading); su dinero SÍ está en el balance de las cuentas (sección 3).');
+  if(MD.length) L.push('- Días mínimos (sección 7, [D1], [D2]...): en cuentas fondeadas, trades hechos solo para cumplir los días mínimos de la prop (mucho riesgo para un objetivo pequeño, p. ej. arriesgar 600$ para ganar 100$), con sus propias reglas. NO están en las estadísticas de las secciones 1, 2 y 4 (no son el sistema de trading); su dinero SÍ está en el balance de las cuentas (sección 3).');
   L.push('- Gestión (cerrar o aguantar): en cada trade se indica si tuvo ganas de cerrar antes y si cerró o aguantó, el motivo y en cuántos R iba. Cerrar es acierto si aguantando habría sacado menos (según lo que hizo el precio después: TP = R planificado, stop = -1R); aguantar es acierto si acabó con más R de los que llevaba al querer cerrar.');
   L.push('- Break-even: en cada trade se indica si movió el stop a BE y a cuántos R. Si le sacó en BE, apunta qué habría pasado sin moverlo (habría llegado al TP / habría tocado el stop original / ninguno). Balance del BE = R ahorrados en los que habrían tocado el stop (R realizado + 1) − R perdidos en los que habrían llegado al TP (R planificado − R realizado).');
   L.push('- Muestras pequeñas (sobre todo en meses sueltos) dan métricas poco fiables; tenlo en cuenta al sacar conclusiones.');
   line();
   L.push('Checklists vigentes:');
-  [['impulso',PLAN_IMPULSO],['retroceso',PLAN_RETROCESO]].forEach(([k,list])=>{
+  [['impulso',PLAN_IMPULSO],['retroceso',PLAN_RETROCESO],['continuacion',PLAN_CONTINUACION]].forEach(([k,list])=>{
     L.push(`  ${ENTRY_TYPE_LABELS[k]}:`);
     list.forEach((r,i)=>L.push(`    ${i+1}. ${r}`));
   });
