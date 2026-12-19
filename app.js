@@ -2007,7 +2007,6 @@ const PLAN_RETROCESO=[...PLAN_INNEGOCIABLES,
 // Continuación (desde dic-2026): entrada a favor del movimiento en una zona de M15 o en el último fractal de H1.
 const PLAN_CONTINUACION=[...PLAN_INNEGOCIABLES,
   'El precio está en una zona de M15 o en el último fractal de H1, a favor del movimiento',
-  'Zona extrema y zona decisional marcadas',
   'Quiebre confirmado en 5m',
   'La misma acción de quiebre en 1m',
   'Objetivo decidido antes de entrar: 1:2 o siguiente zona, lo que llegue antes'
@@ -2150,6 +2149,8 @@ function rebuildMoveOptions(){
   const type=$('#f_entryType')?.value||'impulso';
   const cur=sel.value;
   const opts=moveTypesFor(type);
+  // En Continuación solo hay una zona (la de M15 o la del último fractal de H1): no se pregunta extrema/decisional
+  const zw=$('#f_zoneWrap'); if(zw){ zw.style.display=type==='continuacion'?'none':''; if(type==='continuacion'&&$('#f_zone')) $('#f_zone').value=''; }
   // un valor guardado que ya no encaja con el tipo se mantiene visible para no perderlo
   const keep=cur&&!opts.some(([k])=>k===cur)&&MOVE_TYPES[cur]?[[cur,MOVE_TYPES[cur]+' (no habitual en este tipo)']]:[];
   sel.innerHTML=`<option value="">— no registrado —</option>`+[...opts,...keep].map(([k,l])=>`<option value="${k}" ${cur===k?'selected':''}>${l}</option>`).join('');
@@ -2746,7 +2747,7 @@ function tradeModal(t){
     </div>
     <div class="field-row">
       <div class="field"><label>Dirección</label><select id="f_direction"><option value="">—</option>${Object.entries(DIRECTIONS).map(([k,l])=>`<option value="${k}" ${e.direction===k?'selected':''}>${l}</option>`).join('')}</select></div>
-      <div class="field"><label>Zona de entrada</label><select id="f_zone"><option value="">—</option>${Object.entries(ZONE_TYPES).map(([k,l])=>`<option value="${k}" ${e.zone===k?'selected':''}>${l}</option>`).join('')}</select></div>
+      <div class="field" id="f_zoneWrap" style="${e.entryType==='continuacion'?'display:none':''}"><label>Zona de entrada</label><select id="f_zone"><option value="">—</option>${Object.entries(ZONE_TYPES).map(([k,l])=>`<option value="${k}" ${e.zone===k?'selected':''}>${l}</option>`).join('')}</select></div>
     </div>
     <div class="field-row">
       <div class="field"><label>Objetivo elegido</label><select id="f_targetType"><option value="">—</option>${Object.entries(TARGET_TYPES).map(([k,l])=>`<option value="${k}" ${e.targetType===k?'selected':''}>${l}</option>`).join('')}</select></div>
