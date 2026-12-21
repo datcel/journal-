@@ -109,7 +109,14 @@ const Cloud=(()=>{
       <div class="field"><label>Contraseña</label><input id="cg_pass" type="password" autocomplete="current-password" required></div>
       <button class="btn primary" style="width:100%" type="submit" id="cg_go">Entrar</button>
       <p class="gate-msg err" id="cg_err" style="display:none;margin-top:12px"></p>
+      <p class="gate-msg" style="margin-top:14px"><a href="#" id="cg_reset" class="hint">Cambiar la URL / clave de Supabase de este dispositivo</a></p>
     </form>`);
+    document.getElementById('cg_reset').onclick=ev=>{
+      ev.preventDefault();
+      if(!confirm('¿Volver a pedir la URL y la clave de Supabase en este dispositivo? Tus trades no se tocan (están en la nube).')) return;
+      try{ localStorage.removeItem(CFG_KEY); }catch(e){}
+      location.reload();
+    };
     document.getElementById('cg_form').onsubmit=async ev=>{
       ev.preventDefault();
       const btn=document.getElementById('cg_go'), err=document.getElementById('cg_err');
@@ -120,7 +127,11 @@ const Cloud=(()=>{
       });
       if(error){
         btn.disabled=false; btn.textContent='Entrar';
-        err.textContent=/invalid/i.test(error.message)?'Email o contraseña incorrectos.':'No se pudo entrar: '+error.message;
+        const m=error.message||'';
+        err.textContent=/api key|apikey|jwt|no api/i.test(m)?'La clave de Supabase de este dispositivo no es válida. Toca «Cambiar la URL / clave de Supabase» de abajo y vuelve a pegarla.'
+          :/invalid login|credentials/i.test(m)?'Email o contraseña incorrectos.'
+          :/failed to fetch|network|load failed/i.test(m)?'No se puede conectar con Supabase: revisa internet o la Project URL (toca «Cambiar la URL / clave» de abajo).'
+          :'No se pudo entrar: '+m;
         err.style.display='';
         return;
       }
