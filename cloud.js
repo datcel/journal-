@@ -28,10 +28,22 @@ const Cloud=(()=>{
   const isRef=x=>typeof x==='string'&&x.startsWith('sb:');
   const isData=x=>typeof x==='string'&&x.startsWith('data:');
   const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  // Deja la Project URL limpia: https://xxxx.supabase.co (sin /rest/v1, sin barras, y si se pegó
+  // el enlace del panel supabase.com/dashboard/project/xxxx, lo convierte)
+  function cleanUrl(u){
+    u=String(u||'').trim();
+    const dash=u.match(/supabase\.com\/dashboard\/project\/([a-z0-9]+)/i);
+    if(dash) return `https://${dash[1].toLowerCase()}.supabase.co`;
+    if(u && !/^https?:\/\//i.test(u)) u='https://'+u;
+    try{ return new URL(u).origin; }catch(e){ return u.replace(/\/+$/,''); }
+  }
   function getCfg(){
     const c=window.CRT_CONFIG||{};
-    if(c.supabaseUrl&&c.supabaseKey) return c;
-    try{ return JSON.parse(localStorage.getItem(CFG_KEY)||'null'); }catch(e){ return null; }
+    if(c.supabaseUrl&&c.supabaseKey) return {...c,supabaseUrl:cleanUrl(c.supabaseUrl)};
+    try{
+      const s=JSON.parse(localStorage.getItem(CFG_KEY)||'null');
+      return s?{supabaseUrl:cleanUrl(s.supabaseUrl),supabaseKey:String(s.supabaseKey||'').replace(/\s+/g,'')}:null;
+    }catch(e){ return null; }
   }
 
   /* ---------- IndexedDB (copia local) ---------- */
@@ -96,8 +108,8 @@ const Cloud=(()=>{
       <div class="field"><label>Clave publishable / anon</label><input id="cg_key" placeholder="sb_publishable_… o eyJ…" autocomplete="off"></div>
       <button class="btn primary" style="width:100%" id="cg_save">Guardar</button>`);
     document.getElementById('cg_save').onclick=()=>{
-      const url=document.getElementById('cg_url').value.trim().replace(/\/+$/,'');
-      const key=document.getElementById('cg_key').value.trim();
+      const url=cleanUrl(document.getElementById('cg_url').value);
+      const key=document.getElementById('cg_key').value.replace(/\s+/g,'');
       if(!/^https:\/\/.+/.test(url)||key.length<20){ say('Revisa la URL y la clave'); return; }
       try{ localStorage.setItem(CFG_KEY,JSON.stringify({supabaseUrl:url,supabaseKey:key})); }catch(e){}
       location.reload();
