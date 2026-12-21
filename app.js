@@ -2004,6 +2004,14 @@ const PLAN_RETROCESO=[...PLAN_INNEGOCIABLES,
   'La misma acción de quiebre en 1m',
   'Salida en la siguiente zona decisional/extrema o en 1:2, lo que llegue antes'
 ];
+// Retroceso solo en 15m (sin estructura de H1): no hay zona extrema/decisional, solo acción de precio.
+const PLAN_RETROCESO_M15=[...PLAN_INNEGOCIABLES,
+  'Retroceso confirmado en 15m: el precio rompió el bajo/alto anterior de 15m (sin estructura de H1)',
+  'Acción de precio clara en 15m a favor del retroceso',
+  'Quiebre confirmado en 5m',
+  'La misma acción de quiebre en 1m',
+  'Salida en 1:2 o en el siguiente alto/bajo, lo que llegue antes'
+];
 // Continuación (desde dic-2026): entrada a favor del movimiento en una zona de M15 o en el último fractal de H1.
 const PLAN_CONTINUACION=[...PLAN_INNEGOCIABLES,
   'El precio está en una zona de M15 o en el último fractal de H1, a favor del movimiento',
@@ -2036,9 +2044,9 @@ const PLAN_FUNDED_EXTRA=[];
 const LONDON_SESSION='Londres (9-14:30h)';
 const LONDON_CUTOFF='09:30';
 const PLAN_LONDON_EXTRA=['Londres: entro antes de las 9:30 (a partir de las 9:30-10h se vuelve errático)'];
-function planChecklist(entryType, phase, session){
+function planChecklist(entryType, phase, session, moveType){
   if(entryType==='dia_minimo') return PLAN_DIA_MINIMO;   // tiene sus propias reglas
-  const base = entryType==='retroceso' ? PLAN_RETROCESO : entryType==='continuacion' ? PLAN_CONTINUACION : PLAN_IMPULSO;
+  const base = entryType==='retroceso' ? (moveType==='m15'?PLAN_RETROCESO_M15:PLAN_RETROCESO) : entryType==='continuacion' ? PLAN_CONTINUACION : PLAN_IMPULSO;
   const list = (phase==='funded' && PLAN_FUNDED_EXTRA.length) ? [...base, ...PLAN_FUNDED_EXTRA] : [...base];
   if(session===LONDON_SESSION) list.push(...PLAN_LONDON_EXTRA);
   return list;
@@ -2134,26 +2142,30 @@ const MOVE_TYPES={
   d1:'Diario',
   h4:'4H',
   h1:'1H',
+  m15:'15m (sin estructura de H1)', // solo Retroceso: sin zonas, solo acción de precio
   m15z:'Zona de M15',          // solo Continuación
   h1last:'Último fractal de H1' // solo Continuación
 };
 // Qué opciones de fractal salen según el tipo de entrada
 const MOVE_TYPES_CONT=['m15z','h1last'];
 function moveTypesFor(entryType){
-  const keys=entryType==='continuacion'?MOVE_TYPES_CONT:Object.keys(MOVE_TYPES).filter(k=>!MOVE_TYPES_CONT.includes(k));
+  const keys=entryType==='continuacion'?MOVE_TYPES_CONT:entryType==='retroceso'?['d1','h4','h1','m15']:['d1','h4','h1'];
   return keys.map(k=>[k,MOVE_TYPES[k]]);
 }
+// Sin zona extrema/decisional: Continuación y Retroceso solo en 15m
+const noZoneFor=(type,move)=>type==='continuacion'||(type==='retroceso'&&move==='m15');
 // Rehace el desplegable de fractal al cambiar el tipo de entrada (conserva lo elegido si sigue siendo válido)
 function rebuildMoveOptions(){
   const sel=$('#f_moveType'); if(!sel) return;
   const type=$('#f_entryType')?.value||'impulso';
   const cur=sel.value;
   const opts=moveTypesFor(type);
-  // En Continuación solo hay una zona (la de M15 o la del último fractal de H1): no se pregunta extrema/decisional
-  const zw=$('#f_zoneWrap'); if(zw){ zw.style.display=type==='continuacion'?'none':''; if(type==='continuacion'&&$('#f_zone')) $('#f_zone').value=''; }
+  const zw=$('#f_zoneWrap'); const nz=noZoneFor(type,cur);
+  if(zw){ zw.style.display=nz?'none':''; if(nz&&$('#f_zone')) $('#f_zone').value=''; }
   // un valor guardado que ya no encaja con el tipo se mantiene visible para no perderlo
   const keep=cur&&!opts.some(([k])=>k===cur)&&MOVE_TYPES[cur]?[[cur,MOVE_TYPES[cur]+' (no habitual en este tipo)']]:[];
   sel.innerHTML=`<option value="">— no registrado —</option>`+[...opts,...keep].map(([k,l])=>`<option value="${k}" ${cur===k?'selected':''}>${l}</option>`).join('');
+  const nz2=noZoneFor(type,sel.value); if(zw){ zw.style.display=nz2?'none':''; if(nz2&&$('#f_zone')) $('#f_zone').value=''; }
 }
 const ZONE_TYPES={extrema:'Zona extrema',decisional:'Zona decisional'};
 const DIRECTIONS={long:'Largo (compra)',short:'Corto (venta)'};
@@ -2685,7 +2697,7 @@ function tradeModal(t){
   // Si alguna copia es fondeada y esta no, recupera la regla extra de fondeadas de esa copia
   let planChecked=[...(e.planChecked||[])];
   if(sibs.length && tradePhase(e)!=='funded'){
-    const baseLen=planChecklist(e.entryType||'impulso','eval').length;
+    const baseLen=planChecklist(e.entryType||'impulso','eval','',e.moveType).length;
     const fs=sibs.find(x=>tradePhase(x)==='funded');
     if(fs) (fs.planChecked||[]).forEach(i=>{ if(i>=baseLen && !planChecked.includes(i)) planChecked.push(i); });
   }
@@ -2739,7 +2751,7 @@ function tradeModal(t){
       <div class="field"><label>Sesión</label><select id="f_session" onchange="rebuildChecklist();checkHardRules()">${SESSIONS.map(s=>`<option ${defSession===s?'selected':''}>${s}</option>`).join('')}</select></div>
     </div>
     <div class="field"><label>Fractal de referencia <span class="hint">el que rompió o donde está la zona del macro</span></label>
-      <select id="f_moveType" onchange="toggleMoveOther()">
+      <select id="f_moveType" onchange="toggleMoveOther();rebuildChecklist()">
         <option value="" ${!e.moveType?'selected':''}>— no registrado —</option>
         ${[...moveTypesFor(e.entryType||'impulso'),...(e.moveType&&MOVE_TYPES[e.moveType]&&!moveTypesFor(e.entryType||'impulso').some(([k])=>k===e.moveType)?[[e.moveType,MOVE_TYPES[e.moveType]+' (no habitual en este tipo)']]:[])].map(([k,l])=>`<option value="${k}" ${e.moveType===k?'selected':''}>${l}</option>`).join('')}
       </select>
@@ -2747,7 +2759,7 @@ function tradeModal(t){
     </div>
     <div class="field-row">
       <div class="field"><label>Dirección</label><select id="f_direction"><option value="">—</option>${Object.entries(DIRECTIONS).map(([k,l])=>`<option value="${k}" ${e.direction===k?'selected':''}>${l}</option>`).join('')}</select></div>
-      <div class="field" id="f_zoneWrap" style="${e.entryType==='continuacion'?'display:none':''}"><label>Zona de entrada</label><select id="f_zone"><option value="">—</option>${Object.entries(ZONE_TYPES).map(([k,l])=>`<option value="${k}" ${e.zone===k?'selected':''}>${l}</option>`).join('')}</select></div>
+      <div class="field" id="f_zoneWrap" style="${noZoneFor(e.entryType,e.moveType)?'display:none':''}"><label>Zona de entrada</label><select id="f_zone"><option value="">—</option>${Object.entries(ZONE_TYPES).map(([k,l])=>`<option value="${k}" ${e.zone===k?'selected':''}>${l}</option>`).join('')}</select></div>
     </div>
     <div class="field-row">
       <div class="field"><label>Objetivo elegido</label><select id="f_targetType"><option value="">—</option>${Object.entries(TARGET_TYPES).map(([k,l])=>`<option value="${k}" ${e.targetType===k?'selected':''}>${l}</option>`).join('')}</select></div>
@@ -3089,8 +3101,9 @@ function rebuildChecklist(initial){
     hintEl.style.display=md?'':'none';
     hintEl.innerHTML=md?`📅 <b>Día mínimo</b>: no cuenta en tus estadísticas de trading (expectancy, win rate, setups, disciplina…). Va aparte en <b>Rendimiento → Días mínimos</b>. El dinero sí cuenta en el balance de la cuenta, el ROI y el calendario.${modalPhase()!=='funded'?' <span style="color:var(--amber)">⚠ Este trade no está en una cuenta fondeada.</span>':''}`:'';
   }
-  const list=planChecklist(type, cPhase, sess);
-  const ownLen=planChecklist(type, modalPhase(), sess).length;
+  const mv=$('#f_moveType')?.value||'';
+  const list=planChecklist(type, cPhase, sess, mv);
+  const ownLen=planChecklist(type, modalPhase(), sess, mv).length;
   const saved=$('#modalBg')?._planChecked||[];
   box.innerHTML=list.map((rule,i)=>`<label class="plan-item">
     <input type="checkbox" data-plan="${i}" ${saved.includes(i)?'checked':''}>
@@ -3307,11 +3320,11 @@ function saveTrade(id){
   // Si editas un trade antiguo sin tocar su checklist, conserva su nº de reglas original.
   const newPhase=modalPhase();
   const origView=$('#modalBg')._planCheckedOrig||existing?.planChecked||[];
-  const checklistUntouched = existing && JSON.stringify([...origView].sort((a,b)=>a-b))===JSON.stringify([...newChecked].sort((a,b)=>a-b)) && (existing.entryType||'impulso')===newEntryType && (tradePhase(existing)||'')===(newPhase||'') && (newPhase!=='funded' || (existing.session||'')===($('#f_session').value||''));
+  const checklistUntouched = existing && JSON.stringify([...origView].sort((a,b)=>a-b))===JSON.stringify([...newChecked].sort((a,b)=>a-b)) && (existing.entryType||'impulso')===newEntryType && (existing.moveType==='m15')===($('#f_moveType').value==='m15') && (tradePhase(existing)||'')===(newPhase||'') && (newPhase!=='funded' || (existing.session||'')===($('#f_session').value||''));
   // Checklist / setup de cada cuenta según su fase (la regla de fondeadas solo cuenta en fondeadas)
   const setupSel=$('#f_setup').value;
   const setupAuto=!$('#modalBg')._setupManual;
-  const planFor=ph=>{ const tot=planChecklist(newEntryType,ph,$('#f_session').value).length; const ch=newChecked.filter(i=>i<tot); return {planChecked:ch, planTotal:tot, setup: setupAuto?'Setup '+autoSetupFor(newEntryType,ch,tot):setupSel}; };
+  const planFor=ph=>{ const tot=planChecklist(newEntryType,ph,$('#f_session').value,$('#f_moveType').value).length; const ch=newChecked.filter(i=>i<tot); return {planChecked:ch, planTotal:tot, setup: setupAuto?'Setup '+autoSetupFor(newEntryType,ch,tot):setupSel}; };
   const own=planFor(newPhase);
   const t={
     id:id||uid(),
@@ -3375,7 +3388,7 @@ function saveTrade(id){
       miss.forEach(f=>{ if(!t.flags.includes(f)) t.flags.push(f); });
     }
   }
-  if(SIM){ Object.assign(t,{sim:true,account:'',phase:'',riskUSD:0,pnl:0,flags:['clean'],planChecked:newChecked,planTotal:planChecklist(newEntryType,'').length,setup:setupSel}); }
+  if(SIM){ Object.assign(t,{sim:true,account:'',phase:'',riskUSD:0,pnl:0,flags:['clean'],planChecked:newChecked,planTotal:planChecklist(newEntryType,'','',$('#f_moveType').value).length,setup:setupSel}); }
   if(SIM){ ['interp','tamano','reentrada','emoEntrada','emoSalida','dialogo'].forEach(k=>t[k]=existing?.[k]||''); t.reentradaMin=existing?.reentradaMin; }
   if(MISSED){ delete t.sim; Object.assign(t,{missed:true, missedReasons:[...$('#modalBg')._missedReasons], seenLive:$('#modalBg')._seen||'live'}); }
   // ---- Copias en otras cuentas (solo trades reales) ----
@@ -3943,8 +3956,8 @@ function buildAIReport(){
   L.push('- Muestras pequeñas (sobre todo en meses sueltos) dan métricas poco fiables; tenlo en cuenta al sacar conclusiones.');
   line();
   L.push('Checklists vigentes:');
-  [['impulso',PLAN_IMPULSO],['retroceso',PLAN_RETROCESO],['continuacion',PLAN_CONTINUACION]].forEach(([k,list])=>{
-    L.push(`  ${ENTRY_TYPE_LABELS[k]}:`);
+  [['impulso',PLAN_IMPULSO],['retroceso',PLAN_RETROCESO],['retroceso_m15',PLAN_RETROCESO_M15],['continuacion',PLAN_CONTINUACION]].forEach(([k,list])=>{
+    L.push(`  ${k==='retroceso_m15'?'Retroceso solo en 15m (sin estructura de H1, sin zonas)':ENTRY_TYPE_LABELS[k]}:`);
     list.forEach((r,i)=>L.push(`    ${i+1}. ${r}`));
   });
   L.push('Flags de error posibles: '+Object.entries(FLAG_LABELS).filter(([k])=>k!=='clean').map(([,l])=>l).join(', '));
@@ -4007,7 +4020,7 @@ function buildAIReport(){
     if(cs.length) L.push(`  ⧉ COPIA: es el mismo trade (misma entrada y misma decisión) que ${cs.map(x=>`[T${tIdx.get(x.id)+1}] (cuenta ${x.account||'sin cuenta'})`).join(', ')}. Solo cambian cuenta, riesgo y P&L.`);
     L.push(`  Tipo de entrada: ${ENTRY_TYPE_LABELS[t.entryType]||'no registrado (trade antiguo)'} · Setup: ${(t.setup||'—').replace('Setup ','')} · Sesión: ${t.session||'—'}${t.moveType?` · Fractal: ${MOVE_TYPES[t.moveType]||t.moveType}`:''}${t.direction?' · '+(DIRECTIONS[t.direction]||t.direction):''}${t.zone?' · '+(ZONE_TYPES[t.zone]||t.zone):''}${t.targetType?' · Objetivo elegido: '+(TARGET_TYPES[t.targetType]||t.targetType):''}${t.stopPips!=null&&!isNaN(t.stopPips)?' · Stop: '+num(t.stopPips,0)+' pips':''}`);
     if(t.planChecked!=null){
-      const list=planChecklist(t.entryType, tradePhase(t), t.session);
+      const list=planChecklist(t.entryType, tradePhase(t), t.session, t.moveType);
       const checked=t.planChecked||[];
       const txt=i=>list[i]!=null?list[i]:`regla ${i+1}`;
       if(t.planTotal){
