@@ -2349,6 +2349,7 @@ function renderMissed(v){
    ============================================================ */
 const PSY={
   interp:{label:'Tipo de entrada',opts:['100% estrategia','Libre interpretación']},
+  ego:{label:'¿Estrategia o ego?',hint:'Si nadie supiera nunca que la has metido, ¿la meterías igual? ¿Cumplía todo el checklist, o querías tener razón o ir contra todos?',opts:['Mi estrategia','Dudé si era ego','Era ego']},
   tamano:{label:'Tamaño respecto a lo habitual',opts:['Menor','Igual','Mayor']},
   reentrada:{label:'¿Es una reentrada después de un stop?',opts:['No','Sí']},
   emoEntrada:{label:'Emoción dominante al entrar',opts:['Calma','Confianza','Euforia','Miedo','Ansiedad','FOMO','Frustración','Aburrimiento']},
@@ -2480,6 +2481,8 @@ function renderPsy(v){
     const fc={}; ops.forEach(t=>(t.flags||[]).forEach(k=>{ if(k!=='clean') fc[k]=(fc[k]||0)+1; }));
     const top=Object.entries(fc).sort((a,b)=>b[1]-a[1])[0];
     if(ops.length>=5) A.push(pp<80?['bad',`Te saltas el plan en el <b>${100-pp}%</b> de los trades. El error que más se repite: <b>${top?FLAG_LABELS[top[0]]||top[0]:'—'}</b> (${top?top[1]:0} veces).`]:['ok',`Respetas el plan en el <b>${pp}%</b> de los trades. Bien.`]);
+    { const egoT=ops.filter(t=>t.ego==='Era ego'||t.ego==='Dudé si era ego'), estT=ops.filter(t=>t.ego==='Mi estrategia');
+      if(egoT.length>=3&&estT.length>=3) A.push([expectancy(egoT)<expectancy(estT)?'bad':'',`Las entradas en las que <b>dudaste si era ego</b> o lo era rinden ${E(egoT)} por trade, frente a ${E(estT)} las de <b>tu estrategia</b> (${egoT.length} y ${estT.length} trades).`]); }
     if(est.length>=3&&lib.length>=3&&expectancy(lib)<expectancy(est)-0.2) A.push(['bad',`Tus entradas de <b>libre interpretación</b> rinden ${E(lib)} por trade, frente a ${E(est)} las de <b>100% estrategia</b>.`]);
     let rev=0, upWin=0;
     for(let i=1;i<ops.length;i++){ const p=ops[i-1], o=ops[i];
@@ -2531,6 +2534,9 @@ function renderPsy(v){
     <div class="grid g-2" style="margin-bottom:14px">
       ${bars('emoSalida','Según la emoción al salir')}
       ${bars('tamano','Según el tamaño respecto a lo habitual')}
+    </div>
+    <div class="grid g-2" style="margin-bottom:14px">
+      ${bars('ego','Según si era tu estrategia o tu ego')}
     </div>
     <div class="card" style="margin-bottom:14px">
       <h3>Frenos ${helpIcon("frenos")}</h3>
@@ -2860,6 +2866,7 @@ function tradeModal(t){
       <div class="plan-title">🧠 Psicología <span class="hint" style="font-weight:400">rellénalo en cuanto cierres, con la emoción todavía fresca</span></div>
       <div class="insight" style="margin:6px 0 12px">Antes de la próxima entrada: ¿ves claramente tu setup o estás buscando algo?</div>
       ${psyChipsHTML('interp',e.interp)}
+      ${psyChipsHTML('ego',e.ego)}
       ${psyChipsHTML('tamano',e.tamano)}
       ${psyChipsHTML('reentrada',e.reentrada)}
       <div class="field" id="f_psyMinWrap"><label>¿Cuántos minutos pasaron desde el stop?</label><input type="number" id="f_psyMin" min="0" step="1" value="${e.reentradaMin??''}" placeholder="10"></div>
@@ -3368,7 +3375,7 @@ function saveTrade(id){
     urgeR:(()=>{ const u=$('#f_urge .chip.on')?.dataset.v; const x=parseFloat($('#f_urgeR')?.value);
       if(u==='held') return x; if(u==='closed') return isNaN(x)?(isNaN(realizedR)?NaN:realizedR):x; return NaN; })(),
     afterClose:$('#f_urge .chip.on')?.dataset.v==='closed'?($('#f_afterClose')?.value||''):'',
-    interp:psyVal('interp'), tamano:psyVal('tamano'), reentrada:psyVal('reentrada'),
+    interp:psyVal('interp'), ego:psyVal('ego'), tamano:psyVal('tamano'), reentrada:psyVal('reentrada'),
     reentradaMin:psyVal('reentrada')==='Sí'?parseFloat($('#f_psyMin')?.value):NaN,
     emoEntrada:psyVal('emoEntrada'), emoSalida:psyVal('emoSalida'), dialogo:psyVal('dialogo'),
     images:[...($('#modalBg')._images||[])],
@@ -4035,7 +4042,7 @@ function buildAIReport(){
     const errs=(t.flags||[]).filter(f=>f!=='clean');
     const ds=tradeDiscScore(t);
     L.push(`  Flags: ${errs.length?errs.map(f=>FLAG_LABELS[f]||f).join(', '):'limpio'}${errs.length?` · coste del error: ${fmtR(-tradeErrorCost(t)||0)}`:''} · nota de disciplina: ${ds==null?'—':discStyle(ds).label}${t.smt==='yes'?` · SMT (dato antiguo): ${t.smtResult}/${t.smtTiming}`:''}${(t.images&&t.images.length)?` · ${t.images.length} captura(s) no incluidas`:''}`);
-    const psy=[t.interp&&('entrada: '+t.interp), t.tamano&&('tamaño: '+t.tamano), t.reentrada&&('reentrada tras stop: '+t.reentrada+(t.reentradaMin!=null&&!isNaN(t.reentradaMin)?' ('+t.reentradaMin+' min)':'')), t.emoEntrada&&('emoción al entrar: '+t.emoEntrada), t.emoSalida&&('al salir: '+t.emoSalida), t.dialogo&&('se dijo: "'+t.dialogo+'"')].filter(Boolean);
+    const psy=[t.interp&&('entrada: '+t.interp), t.ego&&('estrategia o ego: '+t.ego), t.tamano&&('tamaño: '+t.tamano), t.reentrada&&('reentrada tras stop: '+t.reentrada+(t.reentradaMin!=null&&!isNaN(t.reentradaMin)?' ('+t.reentradaMin+' min)':'')), t.emoEntrada&&('emoción al entrar: '+t.emoEntrada), t.emoSalida&&('al salir: '+t.emoSalida), t.dialogo&&('se dijo: "'+t.dialogo+'"')].filter(Boolean);
     if(psy.length) L.push(`  Psicología: ${psy.join(' · ')}`);
     if((t.videos||[]).length) L.push(`  Vídeos de la operación: ${t.videos.join(' · ')}`);
     if(t.closeUrge==='closed'||t.closeUrge==='held') L.push(`  Ganas de cerrar antes: ${URGE_LABELS[t.closeUrge]}${(t.closeReasons||[]).length?' · motivo: '+t.closeReasons.map(k=>(CLOSE_REASONS[k]||{}).l||k).join(', '):''}${t.urgeR!=null&&!isNaN(t.urgeR)?' · iba en '+num(t.urgeR)+'R':''}${t.closeUrge==='closed'?' · después el precio: '+(AFTER_CLOSE[t.afterClose]||'sin dato'):''}`);
